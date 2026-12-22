@@ -1,6 +1,7 @@
 import { useTripContext } from '@/context/TripContext';
+import { createStore } from '@/utils/store';
 import { Camera, type CameraRef, Map, Marker, type ViewStateChangeEvent } from '@maplibre/maplibre-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -69,10 +70,26 @@ async function searchPlaces(query: string): Promise<GeocodingResult[]> {
   }));
 }
 
+// Holds the weather chip's data. The first subscribe fetches it for the initial center.
+function createWeatherStore() {
+  return createStore<Weather | null>(null, {
+    async load(update) {
+      const [lng, lat] = INITIAL_CENTER;
+      const weather = await fetchWeather(lat, lng);
+      update(() => weather);
+    },
+  });
+}
+
 export default function MapScreen() {
   const insets = useSafeAreaInsets();
   const mapCenterRef = useRef<[number, number]>(INITIAL_CENTER);
-  const [weather, setWeather] = useState<Weather | null>(null);
+  const [weatherStore] = useState(createWeatherStore);
+  const weather = useSyncExternalStore(
+    weatherStore.subscribe,
+    weatherStore.getSnapshot,
+    weatherStore.getSnapshot,
+  );
   const cameraRef = useRef<CameraRef>(null);
   const { days, waypoints, addWaypoint, updateWaypoint, assignWaypoint, deleteWaypoint } = useTripContext();
   const [query, setQuery] = useState('');
@@ -83,10 +100,6 @@ export default function MapScreen() {
 
  
 
-  useEffect(() => {
-    const [lng, lat] = INITIAL_CENTER;
-    fetchWeather(lat, lng).then(setWeather);
-  }, []);
   const handleRegionChange = useCallback(
     (event: NativeSyntheticEvent<ViewStateChangeEvent>) => {
       mapCenterRef.current = event.nativeEvent.center;
@@ -103,9 +116,9 @@ const handleDropWaypoint = useCallback(() => {
   const handleRegionDidChange = useCallback(
   (event: NativeSyntheticEvent<ViewStateChangeEvent>) => {
     const [lng, lat] = event.nativeEvent.center;
-    fetchWeather(lat, lng).then(setWeather);
+    fetchWeather(lat, lng).then(next => weatherStore.update(() => next));
   },
-  []
+  [weatherStore]
 );
 
 
