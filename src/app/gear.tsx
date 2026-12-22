@@ -1,54 +1,58 @@
+import { createStore } from '@/utils/store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useEffect, useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+type Category = { label: string; weight: number };
+
+const DEFAULT_CATEGORIES: Category[] = [
+  { label: 'Shelter',      weight: 0 },
+  { label: 'Sleep System', weight: 0 },
+  { label: 'Pack',         weight: 0 },
+  { label: 'Clothing',     weight: 0 },
+  { label: 'Navigation',   weight: 0 },
+  { label: 'Food & Water', weight: 0 },
+  { label: 'First Aid',    weight: 0 },
+];
+
+function createGearStore() {
+  return createStore<Category[]>(DEFAULT_CATEGORIES, {
+    async load(update) {
+      const saved = await AsyncStorage.getItem('gear-categories');
+      if (saved) {
+        const categories: Category[] = JSON.parse(saved);
+        update(() => categories);
+      }
+    },
+    save(categories) {
+      AsyncStorage.setItem('gear-categories', JSON.stringify(categories));
+    },
+  });
+}
+
 export default function GearScreen() {
   const insets = useSafeAreaInsets();
-  const [categories, setCategories] = useState([
-    { label: 'Shelter',      weight: 0 },
-    { label: 'Sleep System', weight: 0 },
-    { label: 'Pack',         weight: 0 },
-    { label: 'Clothing',     weight: 0 },
-    { label: 'Navigation',   weight: 0 },
-    { label: 'Food & Water', weight: 0 },
-    { label: 'First Aid',    weight: 0 },
-  ]);
+  const [store] = useState(createGearStore);
+  const categories = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const totalWeight = categories.reduce((total, item) => total + item.weight, 0);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [newLabel, setNewLabel] = useState('');
-  const [hasLoaded, setHasLoaded] = useState(false);
-
-  // LOAD: runs once when the screen first appears
-  useEffect(() => {
-    async function load() {
-      const saved = await AsyncStorage.getItem('gear-categories');
-      if (saved) setCategories(JSON.parse(saved));
-      setHasLoaded(true);
-    }
-    load();
-  }, []);
-
-  // SAVE: runs every time categories changes, but only after loading is done
-  useEffect(() => {
-    if (!hasLoaded) return;
-    AsyncStorage.setItem('gear-categories', JSON.stringify(categories));
-  }, [categories, hasLoaded]);
 
   function updateWeight(index: number, val: string) {
     const num = parseFloat(val) || 0;
-    setCategories(prev =>
+    store.update(prev =>
       prev.map((cat, i) => i === index ? { ...cat, weight: num } : cat)
     );
   }
 
   function addItem() {
     if (newLabel.trim() === '') return;
-    setCategories(prev => [...prev, { label: newLabel.trim(), weight: 0 }]);
+    store.update(prev => [...prev, { label: newLabel.trim(), weight: 0 }]);
     setNewLabel('');
   }
   function deleteItem(index: number) {
-    setCategories(prev => prev.filter((_, i) => i !== index));
+    store.update(prev => prev.filter((_, i) => i !== index));
   }
 
   return (

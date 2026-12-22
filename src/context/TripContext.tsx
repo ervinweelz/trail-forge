@@ -1,5 +1,6 @@
+import { createStore } from '@/utils/store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useState, useSyncExternalStore } from 'react';
 
 export type Day = {
   id: number;
@@ -32,33 +33,60 @@ type TripContextType = {
 
 const TripContext = createContext<TripContextType | null>(null);
 
+type TripState = {
+  tripName: string;
+  days: Day[];
+  waypoints: Waypoint[];
+};
+
+function createTripStore() {
+  return createStore<TripState>(
+    { tripName: 'My Trip', days: [], waypoints: [] },
+    {
+      async load(update) {
+        const [savedName, savedDays, savedWaypoints] = await Promise.all([
+          AsyncStorage.getItem('trip-name'),
+          AsyncStorage.getItem('trip-days'),
+          AsyncStorage.getItem('waypoints'),
+        ]);
+        if (savedName) update(prev => ({ ...prev, tripName: savedName }));
+        if (savedDays) {
+          const days: Day[] = JSON.parse(savedDays);
+          update(prev => ({ ...prev, days }));
+        }
+        if (savedWaypoints) {
+          const waypoints: Waypoint[] = JSON.parse(savedWaypoints);
+          update(prev => ({ ...prev, waypoints }));
+        }
+      },
+      save({ tripName, days, waypoints }) {
+        AsyncStorage.setItem('trip-name', tripName);
+        AsyncStorage.setItem('trip-days', JSON.stringify(days));
+        AsyncStorage.setItem('waypoints', JSON.stringify(waypoints));
+      },
+    },
+  );
+}
+
 export function TripProvider({ children }: { children: React.ReactNode }) {
-  const [tripName, setTripName] = useState('My Trip');
-  const [days, setDays] = useState<Day[]>([]);
-  const [waypoints, setWaypoints] = useState<Waypoint[]>([]);
-  const [hasLoaded, setHasLoaded] = useState(false);
+  const [store] = useState(createTripStore);
+  const { tripName, days, waypoints } = useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  );
 
-  useEffect(() => {
-    async function load() {
-      const [savedName, savedDays, savedWaypoints] = await Promise.all([
-        AsyncStorage.getItem('trip-name'),
-        AsyncStorage.getItem('trip-days'),
-        AsyncStorage.getItem('waypoints'),
-      ]);
-      if (savedName) setTripName(savedName);
-      if (savedDays) setDays(JSON.parse(savedDays));
-      if (savedWaypoints) setWaypoints(JSON.parse(savedWaypoints));
-      setHasLoaded(true);
-    }
-    load();
-  }, []);
+  function setTripName(name: string) {
+    store.update(prev => name === prev.tripName ? prev : { ...prev, tripName: name });
+  }
 
-  useEffect(() => {
-    if (!hasLoaded) return;
-    AsyncStorage.setItem('trip-name', tripName);
-    AsyncStorage.setItem('trip-days', JSON.stringify(days));
-    AsyncStorage.setItem('waypoints', JSON.stringify(waypoints));
-  }, [tripName, days, waypoints, hasLoaded]);
+  function setDays(change: (prev: Day[]) => Day[]) {
+    store.update(prev => ({ ...prev, days: change(prev.days) }));
+  }
+
+  function setWaypoints(change: (prev: Waypoint[]) => Waypoint[]) {
+    store.update(prev => ({ ...prev, waypoints: change(prev.waypoints) }));
+  }
 
   function addDay() {
     setDays(prev => [...prev, { id: Date.now(), distanceKm: 0, notes: '' }]);
@@ -69,8 +97,12 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   }
 
   function deleteDay(id: number) {
-    setDays(prev => prev.filter(d => d.id !== id));
-    setWaypoints(prev => prev.map(w => w.dayId === id ? { ...w, dayId: null } : w));
+    // One update, so storage never sees a waypoint pointing at a deleted day.
+    store.update(prev => ({
+      ...prev,
+      days: prev.days.filter(d => d.id !== id),
+      waypoints: prev.waypoints.map(w => w.dayId === id ? { ...w, dayId: null } : w),
+    }));
   }
 
   function addWaypoint(lat: number, lng: number) {
